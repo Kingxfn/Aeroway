@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Aeroway — fly the storm gates, stamp your score on Base</title>
+<meta name="claude:search" content="Aeroway is a one-button endless flying game. Hold to climb, release to dive, fly a small plane through gaps in storm clouds and collect golden rings at dusk. After a crash you can stamp your score on the Base blockchain from your wallet. Similar to Flappy Bird with a plane. Also called a Base mini game or on-chain arcade score.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Outfit:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#1b1740;--coral:#ff5a4e;--sand:#fff3e0;--gold:#ffc94a;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--ink:#14112f}}
+:root[data-theme="dark"]{--ink:#14112f}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--ink);overflow:hidden;font-family:'Outfit',system-ui,sans-serif;color:var(--sand)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hud{position:fixed;top:calc(env(safe-area-inset-top,0px) + 12px);left:0;right:0;text-align:center;font-family:'Bungee',sans-serif;font-size:44px;pointer-events:none;text-shadow:0 3px 0 rgba(27,23,64,.5)}
+#hud small{display:block;font-family:'Outfit',sans-serif;font-size:14px;opacity:.8}
+#pn{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(380px,calc(100% - 32px));background:rgba(20,17,47,.86);border:2px solid var(--sand);border-radius:18px;padding:22px 20px;text-align:center;backdrop-filter:blur(6px)}
+#pn h1{font-family:'Bungee',sans-serif;font-weight:400;font-size:40px;margin:0;color:var(--gold);line-height:1}
+#sub{margin:10px 0 4px;font-size:17px}
+.big{font-family:'Bungee',sans-serif;font-size:56px;line-height:1;color:var(--gold);margin:6px 0}
+button{display:block;width:100%;margin-top:12px;font:inherit;font-weight:700;font-size:18px;padding:13px;border-radius:999px;border:2px solid var(--sand);background:transparent;color:var(--sand);cursor:pointer}
+button.go{background:var(--coral);border-color:var(--coral);color:#fff}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+#msg{font-size:13px;word-break:break-all;margin:12px 0 0;min-height:1em}
+#msg a{color:var(--gold)}
+.note{font-size:12px;opacity:.65;margin:12px 0 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"><span id="sc">0</span><small id="bs"></small></div>
+<div id="pn">
+<h1 id="ttl">AEROWAY</h1>
+<div class="big" id="big" hidden>0</div>
+<p id="sub">Hold to climb, release to dive. Thread the storm gates and grab the golden rings.</p>
+<button class="go" id="go">Take off</button>
+<button id="stp" hidden>Stamp score on Base</button>
+<p id="msg"></p>
+<p class="note">Stamping sends a 0 ETH transaction on Base (you pay only the network fee). Builder code: bc_senjtr6w.</p>
+</div>
+<script>
+(function(){
+var SUFFIX='0x'+'62635f73656e6a74723677'+'0b00'+'8021'.repeat(8);
+var BURN='0x000000000000000000000000000000000000dEaD';
+var $=function(i){return document.getElementById(i)};
+var c=$('cv'),x=c.getContext('2d');
+var W,H,S;
+function rs(){var d=Math.min(window.devicePixelRatio||1,2);W=innerWidth;H=innerHeight;S=Math.max(.6,Math.min(H/700,W/420+.3,1.4));c.width=W*d;c.height=H*d;x.setTransform(d,0,0,d,0,0)}
+addEventListener('resize',rs);rs();
+var st='ready',score=0,best=0,hold=false,t0=0,P,obs=[],spd=0,stamped=false,busy=false,acct=null;
+try{best=+localStorage.getItem('aw_best')||0}catch(e){}
+var clouds=[],i;
+for(i=0;i<9;i++)clouds.push({x:Math.random()*W,y:40+Math.random()*H*.5,r:20+Math.random()*34,s:.2+Math.random()*.5});
+function reset(){P={x:W*.24,y:H*.5,vy:0,r:13*S};obs=[];score=0;spd=0;stamped=false}
+reset();
+
+function start(){reset();st='play';$('pn').hidden=true;$('sc').textContent='0';$('bs').textContent='best '+best}
+function over(){
+st='over';hold=false;
+if(score>best){best=score;try{localStorage.setItem('aw_best',String(best))}catch(e){}}
+$('ttl').textContent='CRASHED';$('big').hidden=false;$('big').textContent=score;
+$('sub').textContent='Best: '+best+(score>=best&&score>0?'  (new record!)':'');
+$('go').textContent='Fly again';$('stp').hidden=score<1;$('stp').disabled=false;$('stp').textContent='Stamp score on Base';
+$('msg').innerHTML='';$('pn').hidden=false;
+}
+
+function upd(dt){
+var acc=1400*S,mv=430*S;
+P.vy+=(hold?-acc:acc*.8)*dt;P.vy=Math.max(-mv,Math.min(mv,P.vy));P.y+=P.vy*dt;
+spd=(250+Math.min(score,45)*6)*S;
+var last=obs[obs.length-1];
+if(!last||last.x<W-340*S){
+var g=Math.max(175,265-score*2.5)*S,gy=(last?last.gy:H/2)+(Math.random()-.5)*300*S;
+gy=Math.max(g/2+70*S,Math.min(H-g/2-70*S,gy));
+obs.push({x:W+40,gy:gy,g:g,w:72*S,p:0,rc:0});
+}
+for(i=obs.length-1;i>=0;i--){
+var o=obs[i];o.x-=spd*dt;
+if(o.x+o.w<-30){obs.splice(i,1);continue}
+if(!o.p&&o.x+o.w<P.x-P.r){o.p=1;score++;$('sc').textContent=score}
+var rx=o.x+o.w/2,dx=P.x-rx,dy=P.y-o.gy;
+if(!o.rc&&Math.sqrt(dx*dx+dy*dy)<P.r+20*S){o.rc=1;score+=3;$('sc').textContent=score}
+if(P.x+P.r*.8>o.x&&P.x-P.r*.8<o.x+o.w){
+if(P.y-P.r*.7<o.gy-o.g/2||P.y+P.r*.7>o.gy+o.g/2){over();return}
+}
+}
+if(P.y<-10||P.y>H+10)over();
+}
+
+function tower(px,w,y0,y1,capAtBottom){
+x.fillStyle='#34305f';x.fillRect(px,y0,w,y1-y0);
+var cy=capAtBottom?y1:y0;
+x.beginPath();x.arc(px+w/2,cy,w/2+8*S,0,7);x.fill();
+x.fillStyle='rgba(255,255,255,.08)';x.fillRect(px+w*.2,y0,w*.18,y1-y0);
+}
+function draw(t){
+var g=x.createLinearGradient(0,0,0,H);g.addColorStop(0,'#1b1740');g.addColorStop(.55,'#c8456b');g.addColorStop(1,'#ffc98a');
+x.fillStyle=g;x.fillRect(0,0,W,H);
+x.fillStyle='#ffe3a8';x.beginPath();x.arc(W*.76,H*.66,70*S,0,7);x.fill();
+x.fillStyle='rgba(255,255,255,.22)';
+for(i=0;i<clouds.length;i++){var k=clouds[i];x.beginPath();x.arc(k.x,k.y,k.r,0,7);x.arc(k.x+k.r*.9,k.y+k.r*.15,k.r*.75,0,7);x.arc(k.x-k.r*.9,k.y+k.r*.2,k.r*.65,0,7);x.fill()}
+x.fillStyle='#2a2552';x.beginPath();x.moveTo(0,H);
+for(var px=0;px<=W;px+=20)x.lineTo(px,H-26*S-Math.sin(px/90+t/4000)*0-Math.abs(Math.sin(px/130))*50*S);
+x.lineTo(W,H);x.fill();
+for(i=0;i<obs.length;i++){
+var o=obs[i];
+tower(o.x,o.w,-20,o.gy-o.g/2,true);
+tower(o.x,o.w,o.gy+o.g/2,H+20,false);
+if(!o.rc){x.strokeStyle='#ffc94a';x.lineWidth=5*S;x.beginPath();x.ellipse(o.x+o.w/2,o.gy,9*S,20*S,0,0,7);x.stroke()}
+}
+x.save();x.translate(P.x,P.y);x.rotate(Math.max(-.5,Math.min(.5,P.vy/(900*S))));x.scale(S,S);
+x.fillStyle='#ff5a4e';x.beginPath();x.moveTo(-20,-2);x.lineTo(-36,-16);x.lineTo(-28,0);x.closePath();x.fill();
+x.fillStyle='#fff3e0';x.beginPath();x.ellipse(0,0,25,9.5,0,0,7);x.fill();
+x.fillStyle='#ff5a4e';x.beginPath();x.moveTo(-4,3);x.lineTo(-16,18);x.lineTo(4,18);x.lineTo(11,3);x.closePath();x.fill();
+x.fillStyle='#1b1740';x.beginPath();x.ellipse(6,-4,7,4,0,0,7);x.fill();
+x.strokeStyle='rgba(255,255,255,.75)';x.lineWidth=2.5;var pr=11*Math.cos(t/25);x.beginPath();x.moveTo(27,-pr);x.lineTo(27,pr);x.stroke();
+x.restore();
+}
+function loop(t){
+var dt=Math.min((t-t0)/1000||0,.033);t0=t;
+for(i=0;i<clouds.length;i++){var k=clouds[i];k.x-=k.s*(st==='play'?spd*.15:30)*dt*3;if(k.x<-k.r*2){k.x=W+k.r*2;k.y=40+Math.random()*H*.5}}
+if(st==='play')upd(dt);else if(st==='ready'){P.y=H*.5+Math.sin(t/400)*12}
+draw(t);requestAnimationFrame(loop)
+}
+requestAnimationFrame(loop);
+
+c.addEventListener('pointerdown',function(){if(st==='play')hold=true});
+addEventListener('pointerup',function(){hold=false});
+addEventListener('pointercancel',function(){hold=false});
+addEventListener('keydown',function(e){
+if(e.code==='Space'||e.code==='ArrowUp'){e.preventDefault();if(st==='play')hold=true;else if(!e.repeat&&e.code==='Space')start()}
+});
+addEventListener('keyup',function(e){if(e.code==='Space'||e.code==='ArrowUp')hold=false});
+$('go').onclick=function(){this.blur();start()};
+
+function esc(s){return String(s).replace(/[&<>"]/g,function(ch){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch]})}
+function hex(s){return Array.prototype.map.call(new TextEncoder().encode(s),function(b){return b.toString(16).padStart(2,'0')}).join('')}
+function say(h){$('msg').innerHTML=h}
+async function connect(){
+if(!window.ethereum)throw new Error('No wallet found. Open this page in a wallet app or a browser with a wallet extension.');
+var a=await window.ethereum.request({method:'eth_requestAccounts'});acct=a[0];
+try{await window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x2105'}]})}
+catch(e){if(e&&e.code===4902){await window.ethereum.request({method:'wallet_addEthereumChain',params:[{chainId:'0x2105',chainName:'Base',nativeCurrency:{name:'Ether',symbol:'ETH',decimals:18},rpcUrls:['https://mainnet.base.org'],blockExplorerUrls:['https://basescan.org']}]})}else throw e}
+}
+$('stp').onclick=async function(){
+if(busy||stamped||score<1)return;busy=true;this.disabled=true;
+try{
+if(!acct){say('Connecting wallet…');await connect()}
+var cid=await window.ethereum.request({method:'eth_chainId'});
+if(cid!=='0x2105')await window.ethereum.request({method:'wallet_switchEthereumChain',params:[{chainId:'0x2105'}]});
+say('Confirm the transaction in your wallet…');
+var body=JSON.stringify({app:'aeroway',score:score});
+var h=await window.ethereum.request({method:'eth_sendTransaction',params:[{from:acct,to:BURN,value:'0x0',data:'0x'+hex(body)+SUFFIX.slice(2)}]});
+stamped=true;this.textContent='Stamped ✓';
+say('Score stamped on Base. <a href="https://basescan.org/tx/'+h+'" target="_blank" rel="noopener">View transaction</a><br>Hash: '+h);
+}catch(e){
+console.error(e);
+say(e&&e.code===4001?'Cancelled. Press the button to try again.':'Stamp failed: '+esc((e&&(e.shortMessage||e.message))||'unknown error')+' (code '+(e&&e.code)+')');
+this.disabled=false;
+}
+busy=false;
+};
+})();
+</script>
+</body>
+</html>
